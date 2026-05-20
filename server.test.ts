@@ -89,6 +89,13 @@ describe("Server Integration", () => {
             
             const authorizedResponse = await fetch(url + "&token=" + process.env.SECRET_TOKEN);
             expect(authorizedResponse.status).toBe(200);
+
+            const bearerResponse = await fetch(url, {
+                headers: {
+                    "Authorization": `Bearer ${process.env.SECRET_TOKEN}`
+                }
+            });
+            expect(bearerResponse.status).toBe(200);
         } else {
             expect(response.status).toBe(200);
         }
