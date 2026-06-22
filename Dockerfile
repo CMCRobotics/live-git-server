@@ -1,27 +1,45 @@
-# Use the official Bun image
-FROM oven/bun:1.1
+# Build stage
+FROM registry.cern.ch/docker.io/oven/bun:1.1 AS builder
 
-# Install git (required for git http-backend)
-RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
-
-# Set working directory
 WORKDIR /app
 
-# Copy package.json and lockfile (if it exists)
+# Copy package files
 COPY package.json ./
-# COPY bun.lockb ./
 
 # Install dependencies
-RUN bun install
+RUN bun install --frozen-lockfile
 
 # Copy source code
 COPY server.ts ./
 
+# Build standalone executable
+RUN bun run compile
+
+# Runtime stage
+# Since we have a self-contained executable, we can use a plain debian-slim image.
+FROM registry.cern.ch/docker.io/debian:bookworm-slim AS runner
+
+# Install git (required for git http-backend) and tini (for signal handling)
+RUN apt-get update && apt-get install -y git tini && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy the compiled binary from builder
+COPY --from=builder /app/live-git-server ./
+
 # Create directories for repositories and live files
-RUN mkdir -p /app/repos /app/live
+# OpenShift runs containers with an arbitrary user ID, so we need to ensure
+# the group (0/root) has permissions to these directories.
+RUN mkdir -p /app/repos /app/live && \
+    chown -R 1001:0 /app/repos /app/live && \
+    chmod -R g+w /app/repos /app/live
 
 # Expose the server port
 EXPOSE 3000
 
+# Set user to a non-root UID (OpenShift standard)
+USER 1001
+
 # Start the server
-CMD ["bun", "run", "server.ts"]
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["./live-git-server"]
