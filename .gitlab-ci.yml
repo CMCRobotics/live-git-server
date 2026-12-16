@@ -11,6 +11,9 @@ variables:
 test:
   stage: test
   image: $BUN_IMAGE
+  before_script:
+    # The server shells out to `git http-backend`, so the tests need git.
+    - apt-get update -qq && apt-get install -y -qq git >/dev/null
   script:
     - bun install --frozen-lockfile
     - bun test

@@ -123,7 +123,10 @@ describe("Server Integration", () => {
 describe("Users page", () => {
     let usersServer: any;
 
-    beforeAll(() => {
+    beforeAll(async () => {
+        // Fixture repos for the listing (repos/ is not in git, so CI starts without it)
+        await mkdir(join(process.cwd(), "repos", "testuser", "testproj.git"), { recursive: true });
+        await mkdir(join(process.cwd(), "repos", "bob", "test-repo.git"), { recursive: true });
         usersServer = Bun.serve({
             ...serverOptions,
             port: 0 // Random port
