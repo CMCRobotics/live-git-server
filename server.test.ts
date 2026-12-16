@@ -113,3 +113,36 @@ describe("Server Integration", () => {
         }
     });
 });
+
+describe("Users page", () => {
+    let usersServer: any;
+
+    beforeAll(() => {
+        usersServer = Bun.serve({
+            ...serverOptions,
+            port: 0 // Random port
+        });
+    });
+
+    afterAll(() => {
+        usersServer?.stop();
+    });
+
+    test("/users lists users with links to their live views", async () => {
+        const response = await fetch(usersServer.url.origin + "/users");
+        const protectedPage = process.env.PUBLIC_USERS_PAGE !== "true" && !!process.env.SECRET_TOKEN;
+        if (protectedPage) {
+            expect(response.status).toBe(401);
+            const authorized = await fetch(usersServer.url.origin + "/users?token=" + process.env.SECRET_TOKEN);
+            expect(authorized.status).toBe(200);
+            return;
+        }
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toContain("text/html");
+        const html = await response.text();
+        expect(html).toContain("<h2>testuser</h2>");
+        expect(html).toContain('href="/live/testuser/testproj/index.html"');
+        expect(html).toContain("<h2>bob</h2>");
+        expect(html).toContain('href="/live/bob/test-repo/index.html"');
+    });
+});

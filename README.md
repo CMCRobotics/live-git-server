@@ -76,6 +76,7 @@ Open your browser and head to:
 | `HOST` | Address to bind to | Bun's default (all interfaces) |
 | `BASE_URL` | Public base URL shown in the startup log | `http://localhost:<PORT>` |
 | `SECRET_TOKEN` | Optional token for Git operations | `undefined` (No protection) |
+| `PUBLIC_USERS_PAGE` | Set to `true` to show the `/users` page without a token | `false` (when `SECRET_TOKEN` is set, `/users` requires it; with no `SECRET_TOKEN`, the page is public) |
 
 Bun loads a `.env` file from the working directory automatically, so these can be set there instead of on the command line.
 
