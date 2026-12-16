@@ -1,11 +1,13 @@
 import { spawn } from "bun";
 import { join } from "node:path";
-import { mkdir, chmod, writeFile } from "node:fs/promises";
+import { mkdir, chmod, writeFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 
 const REPOS_DIR = join(process.cwd(), "repos");
 const LIVE_DIR = join(process.cwd(), "live");
 const SECRET_TOKEN = process.env.SECRET_TOKEN;
+// The users page requires SECRET_TOKEN unless PUBLIC_USERS_PAGE=true is set.
+const USERS_PAGE_PUBLIC = process.env.PUBLIC_USERS_PAGE === "true";
 const PORT = process.env.PORT || 3000;
 // Bind address. Unset means Bun's default (all interfaces).
 const HOST = process.env.HOST || undefined;
@@ -40,6 +42,86 @@ git --work-tree="${livePath}" --git-dir="." checkout -f
   return repoPath;
 }
 
+// True when no SECRET_TOKEN is configured, or the request carries it
+// (as ?token= or a Bearer header).
+function isAuthorized(req: Request, url: URL): boolean {
+  if (!SECRET_TOKEN) return true;
+  const authHeader = req.headers.get("authorization");
+  const urlToken = url.searchParams.get("token");
+  const token = urlToken || (authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null);
+  return token === SECRET_TOKEN;
+}
+
+// Every user directory under repos/, with the names of their projects.
+async function listUsers(): Promise<{ name: string; projects: string[] }[]> {
+  if (!existsSync(REPOS_DIR)) return [];
+  const users = (await readdir(REPOS_DIR, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return Promise.all(
+    users.map(async (user) => {
+      const entries = await readdir(join(REPOS_DIR, user.name), { withFileTypes: true });
+      const projects = entries
+        .filter((entry) => entry.isDirectory() && entry.name.endsWith(".git"))
+        .map((entry) => entry.name.slice(0, -4))
+        .sort((a, b) => a.localeCompare(b));
+      return { name: user.name, projects };
+    })
+  );
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+async function renderUsersPage(): Promise<string> {
+  const users = await listUsers();
+  const rows = users
+    .map((user) => {
+      const items = user.projects.length
+        ? user.projects
+            .map((project) => {
+              const href = `/live/${encodeURIComponent(user.name)}/${encodeURIComponent(project)}/index.html`;
+              return `<li><a href="${escapeHtml(href)}">${escapeHtml(project)}</a></li>`;
+            })
+            .join("")
+        : `<li class="empty">No projects yet</li>`;
+      return `<section>
+  <h2>${escapeHtml(user.name)}</h2>
+  <ul>${items}</ul>
+</section>`;
+    })
+    .join("\n");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Git Server - Users</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; color: #222; }
+  h1 { margin-bottom: 1.5rem; }
+  section { margin-bottom: 1.5rem; }
+  h2 { font-size: 1.1rem; margin: 0 0 0.4rem; }
+  ul { margin: 0; padding-left: 1.2rem; }
+  li { margin: 0.2rem 0; }
+  .empty { color: #888; list-style: none; margin-left: -1.2rem; }
+</style>
+</head>
+<body>
+<h1>Users</h1>
+${users.length ? rows : `<p class="empty">No users yet.</p>`}
+</body>
+</html>`;
+}
+
 export const serverOptions = {
   port: PORT,
   hostname: HOST,
@@ -47,17 +129,23 @@ export const serverOptions = {
     const url = new URL(req.url);
     const path = url.pathname;
 
+    // Page listing all users and their projects, with links to each live view
+    if (path === "/users" || path === "/users/") {
+      // Token-protected when SECRET_TOKEN is set, unless PUBLIC_USERS_PAGE=true.
+      // With no SECRET_TOKEN configured, the page is public.
+      if (!USERS_PAGE_PUBLIC && !isAuthorized(req, url)) {
+        return new Response("Unauthorized: Invalid Secret Token", { status: 401 });
+      }
+      return new Response(await renderUsersPage(), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+
     // Handle Git HTTP Backend
     if (path.startsWith("/git/")) {
       // Secret Token Protection
-      if (SECRET_TOKEN) {
-        const authHeader = req.headers.get("authorization");
-        const urlToken = url.searchParams.get("token");
-        const token = urlToken || (authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null);
-
-        if (token !== SECRET_TOKEN) {
-          return new Response("Unauthorized: Invalid Secret Token", { status: 401 });
-        }
+      if (!isAuthorized(req, url)) {
+        return new Response("Unauthorized: Invalid Secret Token", { status: 401 });
       }
 
       const parts = path.slice(5).split("/");
