@@ -5,6 +5,9 @@ metadata:
   name: {{ include "live-git-server.fullname" . }}
   labels:
     {{- include "live-git-server.labels" . | nindent 4 }}
+  annotations:
+    # Browsers remember to use HTTPS for this host.
+    haproxy.router.openshift.io/hsts_header: "max-age={{ int .Values.route.hsts.maxAge }}"
 spec:
   host: {{ .Values.route.host | quote }}
   to:
@@ -13,9 +16,9 @@ spec:
     weight: 100
   port:
     targetPort: http
-  {{- if .Values.route.tls.enabled }}
+  # HTTPS only: TLS is always terminated at the router.
   tls:
-    termination: {{ .Values.route.tls.termination }}
-    insecureEdgeTerminationPolicy: Redirect
-  {{- end }}
+    termination: edge
+    # None: plain HTTP requests are refused, not redirected.
+    insecureEdgeTerminationPolicy: {{ .Values.route.insecureEdgeTerminationPolicy | quote }}
 {{- end }}

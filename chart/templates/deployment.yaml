@@ -44,6 +44,10 @@ spec:
                   name: {{ .Values.secretToken.existingSecret | quote }}
                   key: {{ .Values.secretToken.key | quote }}
             {{- end }}
+            {{- if .Values.users.existingSecret }}
+            - name: USERS_FILE
+              value: {{ printf "/app/config/%s" .Values.users.key | quote }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -54,7 +58,20 @@ spec:
               mountPath: /app/repos
             - name: live
               mountPath: /app/live
+            {{- if .Values.users.existingSecret }}
+            - name: users
+              mountPath: /app/config
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if .Values.users.existingSecret }}
+        - name: users
+          secret:
+            secretName: {{ .Values.users.existingSecret | quote }}
+            items:
+              - key: {{ .Values.users.key | quote }}
+                path: {{ .Values.users.key | quote }}
+        {{- end }}
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:

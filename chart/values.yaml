@@ -30,9 +30,19 @@ extraEnv: []
 route:
   enabled: true
   host: ""
-  tls:
-    enabled: true
-    termination: edge
+  # HTTPS only. Plain HTTP is refused ("None"); use "Redirect" to send it to HTTPS instead.
+  insecureEdgeTerminationPolicy: "None"
+  hsts:
+    # Seconds browsers should keep using HTTPS for this host.
+    maxAge: 31536000
+
+# Users and their tokens, as a JSON file in a Secret (see README). Empty means no per-user access:
+# only the admin token (secretToken) is accepted.
+users:
+  # Name of an existing Secret holding the users JSON.
+  existingSecret: ""
+  # Key inside that Secret; mounted at /app/config/<key>.
+  key: users.json
 
 resources: {}
   # limits:

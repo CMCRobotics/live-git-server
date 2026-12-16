@@ -2,7 +2,12 @@ import { expect, test, describe, beforeAll, afterAll } from "bun:test";
 import { join } from "node:path";
 import { rm, mkdir, writeFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { serverOptions } from "./server";
+import { serverOptions, parseUsers, canAccessGit, canSeeUsersPage, presentedCredential } from "./server";
+
+// Headers carrying the admin token when SECRET_TOKEN is set in the environment.
+function adminHeaders(): Record<string, string> {
+  return process.env.SECRET_TOKEN ? { Authorization: `Bearer ${process.env.SECRET_TOKEN}` } : {};
+}
 
 const TEST_DIR = join(process.cwd(), "test-data");
 const REPOS_DIR = join(TEST_DIR, "repos");
@@ -42,7 +47,7 @@ describe("Git Server Logic", () => {
     // For this unit test, let's just check the side effects of calling the handler.
     
     const url = `${server.url.origin}/git/${user}/${project}.git/info/refs?service=git-receive-pack`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: adminHeaders() });
     expect(response.status).toBe(200);
 
     expect(existsSync(repoPath)).toBe(true);
@@ -99,8 +104,9 @@ describe("Server Integration", () => {
         if (process.env.SECRET_TOKEN) {
             expect(response.status).toBe(401);
             
-            const authorizedResponse = await fetch(url + "&token=" + process.env.SECRET_TOKEN);
-            expect(authorizedResponse.status).toBe(200);
+            // Tokens in the query string are not accepted
+            const queryResponse = await fetch(url + "&token=" + process.env.SECRET_TOKEN);
+            expect(queryResponse.status).toBe(401);
 
             const bearerResponse = await fetch(url, {
                 headers: {
@@ -133,7 +139,8 @@ describe("Users page", () => {
         const protectedPage = process.env.PUBLIC_USERS_PAGE !== "true" && !!process.env.SECRET_TOKEN;
         if (protectedPage) {
             expect(response.status).toBe(401);
-            const authorized = await fetch(usersServer.url.origin + "/users?token=" + process.env.SECRET_TOKEN);
+            expect(response.headers.get("www-authenticate")).toContain("Basic");
+            const authorized = await fetch(usersServer.url.origin + "/users", { headers: adminHeaders() });
             expect(authorized.status).toBe(200);
             return;
         }
@@ -144,5 +151,77 @@ describe("Users page", () => {
         expect(html).toContain('href="/live/testuser/testproj/index.html"');
         expect(html).toContain("<h2>bob</h2>");
         expect(html).toContain('href="/live/bob/test-repo/index.html"');
+    });
+});
+
+describe("Per-user access", () => {
+    const users = parseUsers(JSON.stringify({
+        alice: { token: "alice-token" },
+        carol: { open: true },
+    }));
+
+    test("parseUsers rejects a user with neither a token nor open", () => {
+        expect(() => parseUsers(JSON.stringify({ bob: {} }))).toThrow();
+        expect(() => parseUsers(JSON.stringify({ bob: { token: "" } }))).toThrow();
+        expect(() => parseUsers(JSON.stringify(["alice"]))).toThrow();
+    });
+
+    test("open users need no credential", () => {
+        expect(canAccessGit(users, "admin", "carol", null)).toBe(true);
+    });
+
+    test("a user's own token grants access to that user only", () => {
+        expect(canAccessGit(users, "admin", "alice", "alice-token")).toBe(true);
+        expect(canAccessGit(users, "admin", "alice", null)).toBe(false);
+        expect(canAccessGit(users, "admin", "alice", "wrong")).toBe(false);
+        expect(canAccessGit(users, "admin", "alice", "")).toBe(false);
+    });
+
+    test("the admin token grants access to every user", () => {
+        expect(canAccessGit(users, "admin", "alice", "admin")).toBe(true);
+        expect(canAccessGit(users, "admin", "unlisted", "admin")).toBe(true);
+    });
+
+    test("unlisted users are refused without the admin token", () => {
+        expect(canAccessGit(users, "admin", "mallory", null)).toBe(false);
+        expect(canAccessGit(users, "admin", "mallory", "alice-token")).toBe(false);
+    });
+
+    test("with no users and no admin token, access stays open", () => {
+        expect(canAccessGit({}, undefined, "anyone", null)).toBe(true);
+    });
+
+    test("with no users, only the admin token works", () => {
+        expect(canAccessGit({}, "admin", "anyone", null)).toBe(false);
+        expect(canAccessGit({}, "admin", "anyone", "admin")).toBe(true);
+    });
+
+    test("users page needs the admin token unless public or no admin token is set", () => {
+        expect(canSeeUsersPage("admin", false, null)).toBe(false);
+        expect(canSeeUsersPage("admin", false, "admin")).toBe(true);
+        expect(canSeeUsersPage("admin", true, null)).toBe(true);
+        expect(canSeeUsersPage(undefined, false, null)).toBe(true);
+    });
+
+    test("presentedCredential reads Bearer and Basic auth", () => {
+        const bearer = new Request("http://x/", { headers: { Authorization: "Bearer abc" } });
+        expect(presentedCredential(bearer)).toBe("abc");
+        const basic = new Request("http://x/", {
+            headers: { Authorization: "Basic " + Buffer.from("alice:abc").toString("base64") },
+        });
+        expect(presentedCredential(basic)).toBe("abc");
+        expect(presentedCredential(new Request("http://x/"))).toBeNull();
+    });
+
+    test("users page and git routes do not take tokens from the query string", async () => {
+        const local = Bun.serve({ ...serverOptions, port: 0 });
+        try {
+            const url = `${local.url.origin}/git/bob/test-repo.git/info/refs?service=git-receive-pack&token=${process.env.SECRET_TOKEN ?? "x"}`;
+            const response = await fetch(url);
+            // Without a token configured everything is open; with one, the query token is ignored.
+            expect(response.status).toBe(process.env.SECRET_TOKEN ? 401 : 200);
+        } finally {
+            local.stop();
+        }
     });
 });

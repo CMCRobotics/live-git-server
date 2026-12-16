@@ -1,11 +1,14 @@
 import { spawn } from "bun";
 import { join } from "node:path";
 import { mkdir, chmod, writeFile, readdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const REPOS_DIR = join(process.cwd(), "repos");
 const LIVE_DIR = join(process.cwd(), "live");
+// Admin token: accepted for every user's git access and for the users page.
 const SECRET_TOKEN = process.env.SECRET_TOKEN;
+// JSON file with per-user access (see parseUsers below).
+const USERS_FILE = process.env.USERS_FILE;
 // The users page requires SECRET_TOKEN unless PUBLIC_USERS_PAGE=true is set.
 const USERS_PAGE_PUBLIC = process.env.PUBLIC_USERS_PAGE === "true";
 const PORT = process.env.PORT || 3000;
@@ -42,14 +45,70 @@ git --work-tree="${livePath}" --git-dir="." checkout -f
   return repoPath;
 }
 
-// True when no SECRET_TOKEN is configured, or the request carries it
-// (as ?token= or a Bearer header).
-function isAuthorized(req: Request, url: URL): boolean {
-  if (!SECRET_TOKEN) return true;
-  const authHeader = req.headers.get("authorization");
-  const urlToken = url.searchParams.get("token");
-  const token = urlToken || (authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null);
-  return token === SECRET_TOKEN;
+// Users are read from USERS_FILE, e.g.
+//   { "alice": { "token": "alice-secret" }, "carol": { "open": true } }
+// A user with "open": true needs no token. Every other user needs its own token.
+export type UserEntry = { token?: string; open?: boolean };
+export type UsersConfig = Record<string, UserEntry>;
+
+export function parseUsers(json: string): UsersConfig {
+  const data = JSON.parse(json);
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("USERS_FILE must contain a JSON object keyed by user name");
+  }
+  for (const [name, entry] of Object.entries(data as Record<string, any>)) {
+    if (entry?.open === true) continue;
+    if (typeof entry?.token === "string" && entry.token.length > 0) continue;
+    throw new Error(`User "${name}" needs a non-empty "token", or "open": true`);
+  }
+  return data as UsersConfig;
+}
+
+const USERS: UsersConfig = USERS_FILE ? parseUsers(readFileSync(USERS_FILE, "utf8")) : {};
+
+// The token presented by the client: the Bearer token, or the password of Basic auth
+// (what git sends for http://user:token@host).
+export function presentedCredential(req: Request): string | null {
+  const auth = req.headers.get("authorization");
+  if (!auth) return null;
+  if (auth.startsWith("Bearer ")) return auth.slice(7);
+  if (auth.startsWith("Basic ")) {
+    const decoded = Buffer.from(auth.slice(6), "base64").toString("utf8");
+    const separator = decoded.indexOf(":");
+    return separator === -1 ? null : decoded.slice(separator + 1);
+  }
+  return null;
+}
+
+// Access to /git/<user>/...: the user is open, or the request carries the user's token
+// or the admin SECRET_TOKEN. With no users configured and no SECRET_TOKEN, access stays open.
+export function canAccessGit(
+  users: UsersConfig,
+  adminToken: string | undefined,
+  user: string,
+  credential: string | null,
+): boolean {
+  const entry = Object.hasOwn(users, user) ? users[user] : undefined;
+  if (entry?.open) return true;
+  if (credential !== null && adminToken && credential === adminToken) return true;
+  if (credential !== null && entry?.token && credential === entry.token) return true;
+  return !adminToken && Object.keys(users).length === 0;
+}
+
+// The users page needs the admin token, unless PUBLIC_USERS_PAGE=true or no SECRET_TOKEN is set.
+export function canSeeUsersPage(
+  adminToken: string | undefined,
+  publicPage: boolean,
+  credential: string | null,
+): boolean {
+  return publicPage || !adminToken || (credential !== null && credential === adminToken);
+}
+
+function unauthorized(): Response {
+  return new Response("Unauthorized", {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Basic realm="live-git-server"' },
+  });
 }
 
 // Every user directory under repos/, with the names of their projects.
@@ -131,10 +190,8 @@ export const serverOptions = {
 
     // Page listing all users and their projects, with links to each live view
     if (path === "/users" || path === "/users/") {
-      // Token-protected when SECRET_TOKEN is set, unless PUBLIC_USERS_PAGE=true.
-      // With no SECRET_TOKEN configured, the page is public.
-      if (!USERS_PAGE_PUBLIC && !isAuthorized(req, url)) {
-        return new Response("Unauthorized: Invalid Secret Token", { status: 401 });
+      if (!canSeeUsersPage(SECRET_TOKEN, USERS_PAGE_PUBLIC, presentedCredential(req))) {
+        return unauthorized();
       }
       return new Response(await renderUsersPage(), {
         headers: { "content-type": "text/html; charset=utf-8" },
@@ -143,15 +200,13 @@ export const serverOptions = {
 
     // Handle Git HTTP Backend
     if (path.startsWith("/git/")) {
-      // Secret Token Protection
-      if (!isAuthorized(req, url)) {
-        return new Response("Unauthorized: Invalid Secret Token", { status: 401 });
-      }
-
       const parts = path.slice(5).split("/");
       if (parts.length < 2) return new Response("Invalid git path", { status: 400 });
 
       const user = parts[0];
+      if (!canAccessGit(USERS, SECRET_TOKEN, user, presentedCredential(req))) {
+        return unauthorized();
+      }
       const projectWithGit = parts[1];
       const project = projectWithGit.endsWith(".git") ? projectWithGit.slice(0, -4) : projectWithGit;
       const subPath = "/" + parts.slice(2).join("/");
