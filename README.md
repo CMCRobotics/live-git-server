@@ -32,6 +32,27 @@ docker run -p 3000:3000 \
   ghcr.io/cmcrobotics/live-git-server:latest
 ```
 
+### 3. Deploy with Helm
+The chart lives in `chart/`. Put the Git token in a Secret first, then point the chart at it:
+```bash
+kubectl create secret generic live-git-server-token --from-literal=SECRET_TOKEN=your_secret
+
+helm install live-git-server ./chart \
+  --set secretToken.existingSecret=live-git-server-token \
+  --set route.host=git.example.com
+```
+
+Chart values for the server settings:
+
+| Value | Sets | Default |
+|-------|------|---------|
+| `config.port` | `PORT` and the container port | `3000` |
+| `config.host` | `HOST` | `""` (Bun's default) |
+| `config.baseUrl` | `BASE_URL` | `""` (`http://localhost:<port>`) |
+| `secretToken.existingSecret` | `SECRET_TOKEN`, read from this Secret | `""` (no protection) |
+| `secretToken.key` | Key in that Secret | `SECRET_TOKEN` |
+| `extraEnv` | Extra container env entries | `[]` |
+
 ## 🛠 Usage
 
 ### Push your project
@@ -52,7 +73,11 @@ Open your browser and head to:
 | Env Var | Description | Default |
 |---------|-------------|---------|
 | `PORT` | Server port | `3000` |
+| `HOST` | Address to bind to | Bun's default (all interfaces) |
+| `BASE_URL` | Public base URL shown in the startup log | `http://localhost:<PORT>` |
 | `SECRET_TOKEN` | Optional token for Git operations | `undefined` (No protection) |
+
+Bun loads a `.env` file from the working directory automatically, so these can be set there instead of on the command line.
 
 ## 🧪 Testing
 ```bash

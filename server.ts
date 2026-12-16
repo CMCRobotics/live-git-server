@@ -6,6 +6,11 @@ import { existsSync } from "node:fs";
 const REPOS_DIR = join(process.cwd(), "repos");
 const LIVE_DIR = join(process.cwd(), "live");
 const SECRET_TOKEN = process.env.SECRET_TOKEN;
+const PORT = process.env.PORT || 3000;
+// Bind address. Unset means Bun's default (all interfaces).
+const HOST = process.env.HOST || undefined;
+// Public base URL used in the startup log. Defaults to the local address.
+const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
 
 async function ensureRepo(user: string, project: string) {
   const repoPath = join(REPOS_DIR, user, `${project}.git`);
@@ -36,7 +41,8 @@ git --work-tree="${livePath}" --git-dir="." checkout -f
 }
 
 export const serverOptions = {
-  port: process.env.PORT || 3000,
+  port: PORT,
+  hostname: HOST,
   async fetch(req: Request) {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -137,5 +143,5 @@ export const serverOptions = {
 
 if (import.meta.main) {
   const server = Bun.serve(serverOptions);
-  console.log(`Server running at http://localhost:${server.port}`);
+  console.log(`Server running at ${BASE_URL} (listening on ${server.hostname}:${server.port})`);
 }

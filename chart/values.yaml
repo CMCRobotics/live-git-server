@@ -9,6 +9,24 @@ service:
   type: ClusterIP
   port: 3000
 
+config:
+  # Port the server listens on inside the container (PORT).
+  port: 3000
+  # Bind address (HOST). Empty means Bun's default (all interfaces).
+  host: ""
+  # Public base URL shown in the startup log (BASE_URL). Empty means http://localhost:<port>.
+  baseUrl: ""
+
+secretToken:
+  # Name of an existing Secret holding the Git token (SECRET_TOKEN).
+  # Empty disables token protection.
+  existingSecret: ""
+  # Key inside that Secret.
+  key: SECRET_TOKEN
+
+# Extra environment variables for the container, as a list of standard env entries.
+extraEnv: []
+
 route:
   enabled: true
   host: ""

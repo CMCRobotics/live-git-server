@@ -1,10 +1,10 @@
 # Build stage
-FROM registry.cern.ch/docker.io/oven/bun:1.1 AS builder
+FROM registry.cern.ch/docker.io/oven/bun:1.3 AS builder
 
 WORKDIR /app
 
 # Copy package files
-COPY package.json ./
+COPY package.json bun.lock ./
 
 # Install dependencies
 RUN bun install --frozen-lockfile
@@ -33,6 +33,9 @@ COPY --from=builder /app/live-git-server ./
 RUN mkdir -p /app/repos /app/live && \
     chown -R 1001:0 /app/repos /app/live && \
     chmod -R g+w /app/repos /app/live
+
+# Default port; override with -e PORT=... Also see HOST, BASE_URL and SECRET_TOKEN in the README
+ENV PORT=3000
 
 # Expose the server port
 EXPOSE 3000

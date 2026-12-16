@@ -73,6 +73,18 @@ describe("Git Server Logic", () => {
 });
 
 describe("Server Integration", () => {
+    // The first describe block stops its server in afterAll, so start a fresh one here.
+    beforeAll(() => {
+        server = Bun.serve({
+            ...serverOptions,
+            port: 0 // Random port
+        });
+    });
+
+    afterAll(() => {
+        server?.stop();
+    });
+
     test("Server responds to health check", async () => {
         const response = await fetch(server.url.origin + "/");
         expect(response.status).toBe(200);
