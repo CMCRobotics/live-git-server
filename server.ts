@@ -29,6 +29,10 @@ async function ensureRepo(user: string, project: string) {
     const init = spawn(["git", "init", "--bare", repoPath]);
     await init.exited;
 
+    // Users push to main; without this HEAD would point to master and the live checkout would fail
+    const head = spawn(["git", "-C", repoPath, "symbolic-ref", "HEAD", "refs/heads/main"]);
+    await head.exited;
+
     // Allow HTTP pushes
     const config = spawn(["git", "-C", repoPath, "config", "http.receivepack", "true"]);
     await config.exited;

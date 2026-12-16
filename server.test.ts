@@ -58,6 +58,9 @@ describe("Git Server Logic", () => {
     
     const hookStat = await stat(hookPath);
     expect(hookStat.mode & 0o111).toBeTruthy(); // Executable
+
+    const head = await Bun.file(join(repoPath, "HEAD")).text();
+    expect(head.trim()).toBe("ref: refs/heads/main");
   });
 
   test("Static file serving logic", async () => {
