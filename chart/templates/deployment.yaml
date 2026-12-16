@@ -6,6 +6,9 @@ metadata:
     {{- include "live-git-server.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Replace the pod instead of starting a second one: the volumes are ReadWriteOnce.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "live-git-server.selectorLabels" . | nindent 6 }}

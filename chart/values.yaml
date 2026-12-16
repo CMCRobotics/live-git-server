@@ -53,8 +53,10 @@ resources: {}
   #   memory: 128Mi
 
 persistence:
-  enabled: false
-  size: 1Gi
+  # Keep repos and live pages on volumes, so they survive pod restarts and upgrades.
+  enabled: true
+  size: 2Gi
+  # Empty uses the cluster default storage class.
   storageClass: ""
   accessMode: ReadWriteOnce
 

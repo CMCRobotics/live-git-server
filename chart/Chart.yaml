@@ -2,5 +2,5 @@ apiVersion: v2
 name: live-git-server
 description: A Helm chart for live-git-server on OpenShift
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "1.1"
