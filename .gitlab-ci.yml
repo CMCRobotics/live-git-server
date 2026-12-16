@@ -1,0 +1,56 @@
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  # Base image for the Bun build stage, passed to the Dockerfile's BUN_IMAGE arg.
+  BUN_IMAGE: registry.cern.ch/docker.io/oven/bun:1.3
+  OPENSHIFT_API_URL: https://api.paas.okd.cern.ch
+
+test:
+  stage: test
+  image: $BUN_IMAGE
+  script:
+    - bun install --frozen-lockfile
+    - bun test
+
+build-image:
+  stage: build
+  image:
+    name: gitlab-registry.cern.ch/ci-tools/docker-image-builder
+    entrypoint: [""]
+  needs: [test]
+  retry: 2
+  rules:
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+  script:
+    - >-
+      /kaniko/executor
+      --force
+      --context "$CI_PROJECT_DIR"
+      --dockerfile "$CI_PROJECT_DIR/Dockerfile"
+      --build-arg "BUN_IMAGE=$BUN_IMAGE"
+      --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG"
+      --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+
+deploy-paas:
+  stage: deploy
+  image: registry.cern.ch/docker.io/alpine/helm:3.15.4
+  needs: [build-image]
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+  environment:
+    name: paas
+  script:
+    - helm upgrade --install live-git-server ./chart
+        --set image.repository=$CI_REGISTRY_IMAGE
+        --set image.tag=$CI_COMMIT_REF_SLUG
+        --namespace $OPENSHIFT_PROJECT
+        --kube-apiserver $OPENSHIFT_API_URL
+        --kube-token $OPENSHIFT_TOKEN
+        --wait

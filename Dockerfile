@@ -1,5 +1,9 @@
+# Base image for the build stage. Override on CERN GitLab with:
+#   --build-arg BUN_IMAGE=registry.cern.ch/docker.io/oven/bun:1.3
+ARG BUN_IMAGE=oven/bun:1.3
+
 # Build stage
-FROM registry.cern.ch/docker.io/oven/bun:1.3 AS builder
+FROM ${BUN_IMAGE} AS builder
 
 WORKDIR /app
 
